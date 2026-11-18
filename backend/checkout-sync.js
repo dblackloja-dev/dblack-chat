@@ -176,9 +176,16 @@ async function reportSale(saleId, items) {
 // cor/tamanho — o checkout escolhe a variação de maior estoque). Idempotente por saleId.
 async function reportErpSale(saleId, items) {
   if (!enabled()) return false;
-  const skuItems = (items || [])
-    .filter(i => /^DBK-/i.test(String(i.sku || '').trim()))
-    .map(i => ({ erp_sku: String(i.sku).trim().toUpperCase(), qty: i.quantity || 1 }));
+  const skuItems = [];
+  for (const i of (items || [])) {
+    const sku = String(i.sku || '').trim().toUpperCase();
+    if (!/^DBK-/.test(sku)) continue;
+    const qty = Math.max(1, parseInt(i.quantity) || 1);
+    // variação marcada pela vendedora no popup → baixa exata; sem escolha → o checkout decide
+    const chosen = (Array.isArray(i.site_variants) ? i.site_variants : []).slice(0, qty);
+    for (const v of chosen) skuItems.push({ erp_sku: sku, qty: 1, color: v.color || '', size: v.size || '' });
+    if (qty - chosen.length > 0) skuItems.push({ erp_sku: sku, qty: qty - chosen.length });
+  }
   if (skuItems.length === 0) return false;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {

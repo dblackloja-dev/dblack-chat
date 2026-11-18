@@ -337,4 +337,14 @@ async function raffleNumber(sale) {
   return rows.length ? rows.map(r => r.n) : null;
 }
 
-module.exports = { searchProducts, getProductStock, getStores, findCustomerByPhone, loyaltySummary, createSale, checkCampaignCoupon, ensureCashOpen, findUser, listUsers, erpQuery, erpQueryOne, getProductsByRefs, getProductVariants, raffleNumber };
+// Peça está no site? Grade cor/tamanho + foto por variação (popup "qual variação saiu?")
+async function getSiteLink(sku) {
+  const r = await erpQueryOne('SELECT sku, site_product, variants, photo FROM site_links WHERE sku = $1',
+    [String(sku || '').trim().toUpperCase()]);
+  if (!r) return null;
+  let variants = [];
+  try { variants = JSON.parse(r.variants || '[]'); } catch {}
+  return { sku: r.sku, site_product: r.site_product, photo: r.photo, variants };
+}
+
+module.exports = { searchProducts, getProductStock, getStores, findCustomerByPhone, loyaltySummary, createSale, checkCampaignCoupon, ensureCashOpen, findUser, listUsers, erpQuery, erpQueryOne, getProductsByRefs, getProductVariants, raffleNumber, getSiteLink };

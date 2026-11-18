@@ -111,11 +111,13 @@ export default function SalesPanel({ customerPhone, customerName, onClose }) {
   };
 
   // Adicionar ao carrinho
-  const addToCart = (product) => {
+  const pushToCart = (product, variant) => {
     setCart(prev => {
       const exists = prev.find(i => i.product_id === product.id);
       if (exists) {
-        return prev.map(i => i.product_id === product.id ? { ...i, quantity: i.quantity + 1 } : i);
+        return prev.map(i => i.product_id === product.id
+          ? { ...i, quantity: i.quantity + 1, site_variants: variant ? [...(i.site_variants || []), { color: variant.color || '', size: variant.size || '' }] : i.site_variants }
+          : i);
       }
       return [...prev, {
         product_id: product.id,
@@ -125,8 +127,26 @@ export default function SalesPanel({ customerPhone, customerName, onClose }) {
         price_avista: parseFloat(product.price_avista) || 0,
         quantity: 1,
         total_stock: parseInt(product.total_stock),
+        site_variants: variant ? [{ color: variant.color || '', size: variant.size || '' }] : undefined,
       }];
     });
+  };
+  // Peça vinculada ao site com grade: a vendedora marca a variação que está saindo
+  // (com a foto) → o site baixa a variação certa. Sem vínculo/grade, segue direto.
+  const siteLinkCache = useRef({});
+  const [variantPick, setVariantPick] = useState(null); // {product, link}
+  const addToCart = async (product) => {
+    const sku = String(product.sku || '').trim().toUpperCase();
+    let link = null;
+    if (/^DBK-/.test(sku)) {
+      if (sku in siteLinkCache.current) link = siteLinkCache.current[sku];
+      else {
+        try { const r = await api.getSiteLink(sku); link = r?.linked ? r : null; } catch { link = null; }
+        siteLinkCache.current[sku] = link;
+      }
+    }
+    if (link && (link.variants?.length || 0) > 1) { setVariantPick({ product, link }); return; }
+    pushToCart(product, link && link.variants?.length === 1 ? link.variants[0] : null);
   };
 
   const updateQty = (productId, qty) => {
@@ -280,7 +300,7 @@ export default function SalesPanel({ customerPhone, customerName, onClose }) {
     setFinishing(true);
     try {
       // Leve 4 Pague 3: brinde vira item de R$0 (baixa estoque, fora da conta e do desconto)
-      let saleItems = cartEff.map(i => ({ product_id: i.product_id, name: i.name, sku: i.sku, price: i.price, quantity: i.quantity }));
+      let saleItems = cartEff.map(i => ({ product_id: i.product_id, name: i.name, sku: i.sku, price: i.price, quantity: i.quantity, ...(i.site_variants && i.site_variants.length ? { site_variants: i.site_variants } : {}) }));
       if (promo43Free > 0) {
         const freeLeft = {};
         const byPrice = {};
@@ -292,8 +312,9 @@ export default function SalesPanel({ customerPhone, customerName, onClose }) {
           const take = Math.min(freeLeft[k] || 0, it.quantity);
           if (take > 0) {
             freeLeft[k] -= take;
-            if (it.quantity - take > 0) out.push({ ...it, quantity: it.quantity - take });
-            out.push({ ...it, quantity: take, price: 0, name: it.name + ' 🎁 BRINDE' });
+            const sv = it.site_variants || [];
+            if (it.quantity - take > 0) out.push({ ...it, quantity: it.quantity - take, ...(sv.length ? { site_variants: sv.slice(0, it.quantity - take) } : {}) });
+            out.push({ ...it, quantity: take, price: 0, name: it.name + ' 🎁 BRINDE', site_variants: sv.length > it.quantity - take ? sv.slice(it.quantity - take) : undefined });
           } else out.push(it);
         }
         saleItems = out;
@@ -663,6 +684,32 @@ export default function SalesPanel({ customerPhone, customerName, onClose }) {
   // ─── LAYOUT ───
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, color: C.txt }}>
+
+      {/* Peça do site: qual variação está saindo? (baixa certa no estoque online) */}
+      {variantPick && (() => { const vp = variantPick; return (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.72)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setVariantPick(null)}>
+          <div style={{ background: C.s1, border: `1px solid ${C.brdH}`, borderRadius: 14, padding: 18, maxWidth: 560, width: '100%', maxHeight: '85vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🛒 Peça do SITE — qual variação está saindo?</div>
+            <div style={{ fontSize: 12, color: C.dim, marginBottom: 12 }}>{vp.product.sku} · no site como <em>{vp.link.site_product || vp.product.name}</em> — marque a certa pra baixar o estoque online sem erro.</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(140px,1fr))', gap: 8 }}>
+              {vp.link.variants.map((v, i) => (
+                <button key={i} onClick={() => { pushToCart(vp.product, v); setVariantPick(null); }}
+                  style={{ background: C.s2, border: `1px solid ${C.brd}`, borderRadius: 10, padding: 8, cursor: 'pointer', color: 'inherit', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                  {(v.photo || vp.link.photo)
+                    ? <img src={v.photo || vp.link.photo} alt="" style={{ width: 110, height: 110, objectFit: 'cover', borderRadius: 8 }} />
+                    : <div style={{ fontSize: 38 }}>🖤</div>}
+                  <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2, textAlign: 'center' }}>{v.color || '—'}</div>
+                  {v.size ? <div style={{ fontSize: 11, color: C.gold, fontWeight: 800 }}>Tam {v.size}</div> : null}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => { pushToCart(vp.product, null); setVariantPick(null); }}
+              style={{ marginTop: 12, width: '100%', padding: '10px 12px', borderRadius: 10, border: `1px dashed ${C.brd}`, background: 'transparent', color: C.dim, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12 }}>
+              Não sei — pular (o site baixa da variação com mais estoque)
+            </button>
+          </div>
+        </div>
+      ); })()}
 
       {/* Header */}
       <div style={{ padding: 'calc(10px + env(safe-area-inset-top)) 12px 10px', borderBottom: `1px solid ${C.brd}`, background: C.s1, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>

@@ -234,6 +234,7 @@ const api = {
   getCustomerDetails: (phone) => request(`/erp/customer-details/${phone}`),
   createSale: (data) => request('/erp/sales', { method: 'POST', body: data }),
   checkCoupon: (data) => request('/erp/coupon-check', { method: 'POST', body: data }),
+  getSiteLink: (sku) => request('/erp/site-link/' + encodeURIComponent(sku)),
   getPromoLeve4: () => request('/erp/promo-leve4'),
   getDiscountLimit: () => request('/erp/discount-limit'),
   requestDiscountAuth: (data) => request('/erp/discount-auth', { method: 'POST', body: data }),

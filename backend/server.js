@@ -2275,6 +2275,14 @@ app.post('/api/erp/discount-auth/:id/cancel', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Peça está no site? O painel usa pra abrir o popup "qual variação saiu?"
+app.get('/api/erp/site-link/:sku', auth, async (req, res) => {
+  try {
+    const link = await erp.getSiteLink(req.params.sku);
+    res.json(link ? { linked: true, ...link } : { linked: false });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // Valida cupom de campanha Cliente Black enquanto a atendente digita
 app.post('/api/erp/coupon-check', auth, async (req, res) => {
   try { res.json(await erp.checkCampaignCoupon(req.body || {})); }
