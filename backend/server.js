@@ -2311,6 +2311,10 @@ app.post('/api/erp/sales', auth, async (req, res) => {
       coupon_code: coupon_code || '',
     });
 
+    // Baixa no estoque do site das peças DBK (pedido do dono 18/11) —
+    // fire-and-forget: falha aqui nunca derruba a venda
+    checkoutSync.reportErpSale(sale.id, items).catch(() => {});
+
     // Sorteio Número da Sorte (regras/numeração no ERP, settings.raffle) —
     // sai no cupom da Elgin (linha de item R$0, contrato do agente antigo) e no WhatsApp
     let luckyStr = null;

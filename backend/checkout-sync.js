@@ -172,6 +172,37 @@ async function reportSale(saleId, items) {
   return false;
 }
 
+// Baixa no site das peças DBK vendidas no painel do chat (o ERP não tem grade de
+// cor/tamanho — o checkout escolhe a variação de maior estoque). Idempotente por saleId.
+async function reportErpSale(saleId, items) {
+  if (!enabled()) return false;
+  const skuItems = (items || [])
+    .filter(i => /^DBK-/i.test(String(i.sku || '').trim()))
+    .map(i => ({ erp_sku: String(i.sku).trim().toUpperCase(), qty: i.quantity || 1 }));
+  if (skuItems.length === 0) return false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`${CHECKOUT_URL}/api/integration/erp-sale`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-integration-token': CHECKOUT_TOKEN },
+        body: JSON.stringify({ sale_id: `chat_${saleId}`, origin: 'chat-painel', items: skuItems }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) {
+        const j = await res.json().catch(() => ({}));
+        if (!j.duplicate) console.log(`📉 Baixa no site (venda ${saleId}):`, JSON.stringify(j.items || skuItems));
+        return true;
+      }
+      throw new Error(`HTTP ${res.status}`);
+    } catch (e) {
+      console.error(`⚠️ Baixa DBK no site (tentativa ${attempt}/3) falhou:`, e.message);
+      if (attempt === 3) return false;
+      await new Promise(r => setTimeout(r, 2000 * attempt));
+    }
+  }
+  return false;
+}
+
 function isMirroredId(id) { return typeof id === 'string' && id.startsWith('ck_'); }
 
 function start() {
@@ -181,4 +212,4 @@ function start() {
   console.log('🛒 Sync checkout→vitrine ligado (a cada 2 min)');
 }
 
-module.exports = { start, syncNow, reportSale, isMirroredId, enabled, sendPrintJob };
+module.exports = { start, syncNow, reportSale, reportErpSale, isMirroredId, enabled, sendPrintJob };
