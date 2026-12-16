@@ -86,7 +86,7 @@ async function syncNow() {
         wanted.add(`${color.toLowerCase()}|${size.toLowerCase()}`);
         await queryRun(
           `INSERT INTO promo_stock (id, promo_item_id, color, size, stock_limit, stock_sold) VALUES ($1, $2, $3, $4, $5, 0)
-           ON CONFLICT (promo_item_id, color, size) DO UPDATE SET stock_limit = $5, stock_sold = 0`,
+           ON CONFLICT (id) DO UPDATE SET color = $3, size = $4, stock_limit = $5, stock_sold = 0`,
           [`${itemId}_${color}_${size}`.toLowerCase(), itemId, color, size, Math.max(0, parseInt(v.stock) || 0)]);
       }
       const stockRows = await queryAll("SELECT id, color, size FROM promo_stock WHERE promo_item_id = $1", [itemId]);
