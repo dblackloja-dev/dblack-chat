@@ -794,11 +794,14 @@ wa.on('message_ack', async ({ id, ack }) => {
 });
 
 // Meta recusou a entrega (ex.: "Re-engagement message" = janela de 24h expirada)
-wa.on('message_failed', async ({ id, reason }) => {
+wa.on('message_failed', async ({ id, code, reason }) => {
   try {
     await queryRun("UPDATE messages SET ack = -1 WHERE id = $1", [id]);
     broadcast('message_ack', { id, ack: -1, reason });
   } catch (e) { console.error('Erro ao marcar falha de entrega:', e.message); }
+  // Aviso do Cliente Black recusado fora da janela de 24h → reenvia via template aprovado
+  try { await clienteBlack.handleDeliveryFailure({ id, code, reason }); }
+  catch (e) { console.error('CB handleDeliveryFailure:', e.message); }
 });
 
 // Quando recebe mensagem do WhatsApp — entra na fila pra processar sequencialmente

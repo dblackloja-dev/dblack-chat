@@ -69,7 +69,7 @@ const DEFAULTS = {
   cb_ask_birth: 'Pra completar seu cadastro: me manda sua data de nascimento (ex: 24/09/1990) — tem mimo de aniversário! 🎁\n\nSe preferir não informar, responda PULAR.',
   cb_birth_ok: 'Anotado, {nome}! 🎁 Seu cadastro Cliente Black está completo.',
   cb_birth_skip: 'Tudo bem! Se mudar de ideia é só mandar *cliente black* de novo. 😉',
-  cb_template: '', // nome de template UTILITY aprovado p/ fallback fora da janela de 24h (vazio = sem fallback)
+  cb_template: 'cliente_black_update', // template UTILITY aprovado ({{1}}=nome, {{2}}=texto) p/ fallback fora da janela de 24h (vazio = sem fallback)
   // Broadcast de cupom de campanha: {nome} {codigo} {pct} {minimo} {periodo} vêm do cupom no ERP
   cb_coupon_message: '🖤 {nome}, chegou um presente EXCLUSIVO pra quem é Cliente Black!\n\nVocê ganhou *{pct}% OFF à vista (PIX ou dinheiro)* em compras acima de {minimo} — vale só {periodo}.\n\n🎟️ Seu cupom (é só seu, 1 uso): *{codigo}*\n\nVale nas lojas físicas e online. Na loja é só falar o código no caixa. Corre! 🏃🖤',
   cb_coupon_template: '', // template MARKETING aprovado ({{1}}=nome, {{2}}=código) p/ quem está fora da janela de 24h
@@ -357,6 +357,49 @@ function renderEvent(ev, payload, nome) {
 }
 
 let workerBusy = false;
+// ─── Recusa assíncrona da Meta: wamid enviado → evento, pra reenviar via template ───
+// A recusa "Re-engagement message" (131047) chega minutos depois pelo webhook de status,
+// quando o evento já foi marcado notified_at — sem isso o aviso morre em silêncio.
+const PENDING_TTL_MS = 48 * 60 * 60 * 1000;
+const pendingDeliveries = new Map(); // wamid -> { eventId, phone, name, text, at }
+function trackPendingDelivery(wamid, info) {
+  pendingDeliveries.set(wamid, { ...info, at: Date.now() });
+  if (pendingDeliveries.size > 2000) {
+    const cutoff = Date.now() - PENDING_TTL_MS;
+    for (const [k, v] of pendingDeliveries) if (v.at < cutoff || pendingDeliveries.size > 2000) pendingDeliveries.delete(k); else break;
+  }
+}
+
+// Chamado pelo server.js no wa.on('message_failed'). Retorna true se o wamid era nosso.
+async function handleDeliveryFailure({ id, code, reason }) {
+  const info = pendingDeliveries.get(id);
+  if (!info) return false;
+  pendingDeliveries.delete(id);
+  const is24h = Number(code) === 131047 || /re-?engagement|24 ?h/i.test(String(reason || ''));
+  if (!is24h) {
+    await erpQuery(`UPDATE loyalty_events SET last_error = $2 WHERE id = $1`, [info.eventId, `entrega falhou: ${String(reason || code).slice(0, 200)}`]).catch(() => {});
+    return true;
+  }
+  const tpl = await getSetting('cb_template');
+  if (!tpl || typeof deps.wa?.sendTemplate !== 'function') {
+    await erpQuery(`UPDATE loyalty_events SET last_error = 'recusa 24h e cb_template vazio' WHERE id = $1`, [info.eventId]).catch(() => {});
+    console.error('🖤 CB: recusa 24h sem cb_template configurado — aviso perdido p/', info.phone);
+    return true;
+  }
+  try {
+    await deps.wa.sendTemplate(info.phone, tpl, 'pt_BR', [
+      { type: 'body', parameters: [{ type: 'text', text: info.name }, { type: 'text', text: info.text.replace(/\n+/g, ' ').slice(0, 500) }] },
+    ]);
+    await erpQuery(`UPDATE loyalty_events SET last_error = 'via template (recusa 24h)' WHERE id = $1`, [info.eventId]).catch(() => {});
+    console.log(`🖤 CB: aviso reenviado via template ${tpl} p/ ${info.phone} (recusa 24h)`);
+  } catch (err) {
+    const msg = String(err?.message || err).slice(0, 200);
+    await erpQuery(`UPDATE loyalty_events SET last_error = $2 WHERE id = $1`, [info.eventId, `template falhou: ${msg}`]).catch(() => {});
+    console.error(`🖤 CB: template ${tpl} falhou p/ ${info.phone}:`, msg);
+  }
+  return true;
+}
+
 async function processEvents() {
   if (workerBusy) return;
   workerBusy = true;
@@ -378,7 +421,10 @@ async function processEvents() {
       const digits = normPhone(e.whatsapp);
       const phone = '55' + digits;
       try {
-        await deps.wa.sendMessage(phone, text, { isBot: true });
+        const sendRes = await deps.wa.sendMessage(phone, text, { isBot: true });
+        // A Meta aceita e pode recusar DEPOIS via webhook ("Re-engagement message" fora da
+        // janela de 24h) — guarda o wamid pra reenviar via template quando a recusa chegar
+        if (sendRes?._waId) trackPendingDelivery(sendRes._waId, { eventId: e.id, phone, name: firstName(e.name) || 'cliente', text });
         await erpQuery(`UPDATE loyalty_events SET notified_at = NOW(), last_error = NULL WHERE id = $1`, [e.id]);
         const conv = await queryOne(`SELECT * FROM conversations WHERE regexp_replace(phone,'[^0-9]','','g') IN ($1,$2) ORDER BY created_at DESC LIMIT 1`, [phone, digits]).catch(() => null);
         if (conv) await saveBotMessage(conv.id, text);
@@ -547,4 +593,4 @@ function init(d) {
   console.log('🖤 Cliente Black: fluxo de adesão + worker de mensagens ativos');
 }
 
-module.exports = { init, handleIncoming, processEvents, isValidCPF, renderEvent, parseBirthDate, startSignup, couponBroadcast, couponTemplateSweep };
+module.exports = { init, handleIncoming, processEvents, handleDeliveryFailure, isValidCPF, renderEvent, parseBirthDate, startSignup, couponBroadcast, couponTemplateSweep };
