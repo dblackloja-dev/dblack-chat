@@ -154,6 +154,8 @@ class WhatsAppMeta extends EventEmitter {
   }
 
   async markAsRead(msgId, _phone) {
+    // Só wamids da Cloud API podem ser marcados — ids locais/da Evolution/do IG dão erro #100
+    if (!String(msgId).startsWith('wamid.')) return;
     try {
       await this.graph('POST', `${PHONE_ID}/messages`, {
         messaging_product: 'whatsapp',
@@ -161,7 +163,10 @@ class WhatsAppMeta extends EventEmitter {
         message_id: msgId,
       });
       console.log('👁️ Marcado como lido:', msgId);
-    } catch (e) { console.error('Erro ao marcar como lido:', e.message); }
+    } catch (e) {
+      // #100 = mensagem inexistente/antiga demais pra Meta — inofensivo, o ✓✓ azul é só cosmético
+      if (e.code !== 100) console.error('Erro ao marcar como lido:', e.message);
+    }
   }
 
   async sendMessage(phone, text, { isBot = false, replyTo = null } = {}) {
