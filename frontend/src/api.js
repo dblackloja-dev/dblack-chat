@@ -21,6 +21,25 @@ async function request(path, options = {}) {
   return res.json();
 }
 
+// Comprime a imagem NO NAVEGADOR antes do upload (máx 1280px, JPEG 85%).
+// A foto crua do celular tem 3-8MB e o upload da loja é o gargalo do envio —
+// o servidor recomprime com sharp de qualquer jeito, então nada se perde.
+async function compressImage(file) {
+  if (!file?.type?.startsWith('image/') || file.type === 'image/gif' || file.size < 300 * 1024) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+    const blob = await new Promise((rs) => canvas.toBlob(rs, 'image/jpeg', 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], (file.name || 'foto').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch { return file; } // formato que o navegador não decodifica (ex.: HEIC) segue original
+}
+
 // Monta URL de mídia com token de autenticação (para <img>, <audio>, <a> que precisam acessar /media/)
 function mediaUrl(url) {
   if (!url) return url;
@@ -116,7 +135,7 @@ const api = {
   sendImage: async (conversationId, file, caption) => {
     const token = getToken();
     const form = new FormData();
-    form.append('image', file);
+    form.append('image', await compressImage(file));
     form.append('conversation_id', conversationId);
     if (caption) form.append('caption', caption);
     const res = await fetch(`${BASE}/messages/send-image`, {
@@ -128,20 +147,28 @@ const api = {
     return res.json();
   },
   forwardImage: (messageId, targetConversationId) => request('/messages/forward-image', { method: 'POST', body: { message_id: messageId, target_conversation_id: targetConversationId } }),
-  sendVideo: async (conversationId, file, caption) => {
-    const token = getToken();
+  // onProgress(pct 0-100) acompanha só o UPLOAD; depois o servidor ainda converte
+  // (ffmpeg) e sobe pra Meta — por isso o painel mostra "processando" após 100%.
+  sendVideo: (conversationId, file, caption, onProgress) => new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('video', file);
     form.append('conversation_id', conversationId);
     if (caption) form.append('caption', caption);
-    const res = await fetch(`${BASE}/messages/send-video`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-    });
-    if (!res.ok) throw new Error('Erro ao enviar vídeo');
-    return res.json();
-  },
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}/messages/send-video`);
+    xhr.setRequestHeader('Authorization', `Bearer ${getToken()}`);
+    xhr.timeout = 10 * 60 * 1000;
+    if (xhr.upload && onProgress) xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress(Math.round((ev.loaded / ev.total) * 100)); };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText || '{}'); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+      else reject(new Error(j.error || `Erro ao enviar vídeo (HTTP ${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('Erro de rede ao enviar vídeo'));
+    xhr.ontimeout = () => reject(new Error('Tempo esgotado no envio do vídeo'));
+    xhr.send(form);
+  }),
 
   // WhatsApp
   getWhatsAppStatus: () => request('/whatsapp/status'),

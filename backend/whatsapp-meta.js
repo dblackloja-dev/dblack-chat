@@ -245,7 +245,10 @@ class WhatsAppMeta extends EventEmitter {
       outBuffer = videoBuffer;
     }
     const mediaId = await this._uploadMedia(outBuffer, 'video/mp4', 'video.mp4');
-    return this._sendPayload({ to: this._digits(phone), type: 'video', video: { id: mediaId, ...(caption ? { caption } : {}) } });
+    const result = await this._sendPayload({ to: this._digits(phone), type: 'video', video: { id: mediaId, ...(caption ? { caption } : {}) } });
+    // O chamador salva no banco o vídeo JÁ convertido (3-8MB) em vez do original (até 64MB)
+    if (outBuffer !== videoBuffer) result._mp4Buffer = outBuffer;
+    return result;
   }
 
   async sendDocument(phone, buffer, fileName, mimetype, { isBot = false } = {}) {

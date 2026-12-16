@@ -509,13 +509,15 @@ export default function App() {
   // ─── ENVIAR VÍDEO ───
   const videoInputRef = useRef(null);
   const [sendingVideo, setSendingVideo] = useState(false);
+  const [videoPct, setVideoPct] = useState(0); // % do upload; 100 = servidor convertendo/enviando
 
   const handleVideoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !activeConv || sendingVideo) return;
     if (file.size > 64 * 1024 * 1024) { alert('Vídeo muito grande! Máximo 64MB.'); return; }
     setSendingVideo(true);
-    try { await api.sendVideo(activeConv.id, file, ''); } catch (err) { alert('Erro ao enviar vídeo: ' + err.message); }
+    setVideoPct(0);
+    try { await api.sendVideo(activeConv.id, file, '', setVideoPct); } catch (err) { alert('Erro ao enviar vídeo: ' + err.message); }
     setSendingVideo(false);
     if (videoInputRef.current) videoInputRef.current.value = '';
   };
@@ -1075,8 +1077,10 @@ export default function App() {
                         onKeyDown={e => { if (!isMobile && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
                         autoFocus={!isMobile}
                       />
-                      <button style={{ ...iconBtn, padding: 8, flexShrink: 0, opacity: (sendingMedia || sendingVideo || sendingFile) ? 0.4 : 1 }} onClick={() => setShowAttachSheet(v => !v)} title="Anexar">
-                        {(sendingMedia || sendingVideo || sendingFile) ? '⏳' : Icons.attach}
+                      <button style={{ ...iconBtn, padding: 8, flexShrink: 0, opacity: (sendingMedia || sendingVideo || sendingFile) ? 0.4 : 1 }} onClick={() => setShowAttachSheet(v => !v)} title={sendingVideo ? (videoPct < 100 ? `Subindo vídeo: ${videoPct}%` : 'Convertendo e enviando o vídeo…') : 'Anexar'}>
+                        {sendingVideo
+                          ? <span style={{ fontSize: 11, fontWeight: 700, color: W.teal }}>{videoPct < 100 ? `${videoPct}%` : '🎥…'}</span>
+                          : (sendingMedia || sendingFile) ? '⏳' : Icons.attach}
                       </button>
                       {!msgInput.trim() && (
                         <button style={{ ...iconBtn, padding: 8, flexShrink: 0, display: isMobile ? 'flex' : 'none' }} onClick={() => !sendingMedia && cameraInputRef.current?.click()} title="Câmera">

@@ -1394,15 +1394,17 @@ app.post('/api/messages/send-image', auth, upload.single('image'), async (req, r
         return res.status(400).json({ error: `Instagram recusou a imagem: ${e.message}` });
       }
     } else {
-      // Envia via WhatsApp (usa o buffer já comprimido)
-      const waResult = await wa.sendImage(conv.phone, imageBuffer, caption || '');
-      // Salva no banco (usa o buffer comprimido — menor e mais rápido)
+      // Envia pra Meta e grava no banco EM PARALELO (eram sequenciais — o id da mídia
+      // não precisa do wamid, então a gravação não atrasa mais a resposta ao painel)
+      mediaId = 'img_' + genId();
+      const [waResult] = await Promise.all([
+        wa.sendImage(conv.phone, imageBuffer, caption || ''),
+        queryRun(
+          "INSERT INTO media_files (id, mime_type, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+          [mediaId, 'image/jpeg', imageBuffer.toString('base64')]
+        ),
+      ]);
       msgId = waResult?._waId || genId();
-      mediaId = 'img_' + msgId;
-      await queryRun(
-        "INSERT INTO media_files (id, mime_type, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
-        [mediaId, 'image/jpeg', imageBuffer.toString('base64')]
-      );
     }
 
     const mediaUrl = `/media/${mediaId}`;
@@ -1526,12 +1528,14 @@ app.post('/api/messages/send-video', auth, uploadVideo.single('video'), async (r
     } else {
       // Envia via WhatsApp
       const waResult = await wa.sendVideo(conv.phone, req.file.buffer, caption || '');
-      // Salva no banco
+      // Salva no banco o vídeo JÁ convertido pelo ffmpeg (3-8MB) em vez do original
+      // (até 64MB): INSERT de base64 gigante demorava segundos e inchava o Postgres
       msgId = waResult?._waId || genId();
       mediaId = 'vid_' + msgId;
+      const saveBuffer = waResult?._mp4Buffer || req.file.buffer;
       await queryRun(
         "INSERT INTO media_files (id, mime_type, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
-        [mediaId, mime, req.file.buffer.toString('base64')]
+        [mediaId, waResult?._mp4Buffer ? 'video/mp4' : mime, saveBuffer.toString('base64')]
       );
     }
 
